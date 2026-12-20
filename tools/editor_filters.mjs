@@ -29,6 +29,9 @@ vm.runInContext(code, ctx, { filename: 'src-filters' });
 const X = ctx.__out;
 
 const q = v => (v == null || !Number.isFinite(v)) ? 0 : Math.round(Math.max(0, v) * 1000) / 1000;
+// Transmittance at OD 4–5 is small but nonzero. Preserve it in the editor export;
+// this increases numerical precision, not the precision of the source measurements.
+const qTrans = v => Math.round(Math.max(0, Math.min(1, v)) * 1e6) / 1e6;
 const at = (arr, l) => arr[l - 300];   // spectral.js curves sit on a 300-1100nm, 1nm grid
 
 /* Build 391: each 10nm step holds the filter's MEAN transmission across that step (l-5 to l+5, 1nm trapezoid), not its
@@ -43,7 +46,7 @@ const bandMean = (l, f) => {
 };
 const filters = X.FILTERS.filter(f => f.g !== 'Custom').map(f => {
   const c = X.dataConfidence(f), p = X.provenanceOf(f), s = p.s && X.SOURCES[p.s];
-  return [f.id, f.n, c.label, s ? s.who : '', WL.map(l => q(bandMean(l, f))), f.d || ''];   // [5] short description, searched by the editor's filter picker (build 180)
+  return [f.id, f.n, c.label, s ? s.who : '', WL.map(l => qTrans(bandMean(l, f))), f.d || '', p.limit || ''];   // [5] short description, searched by the editor's filter picker (build 180)
 });
 const sensors = {};
 for (const [name, key] of [['Generic CMOS (approximation)', 'CMOS sensor'], ['Kodak KAF-8300 CCD (real, astronomy)', 'KAF 8300 CCD']]) {
