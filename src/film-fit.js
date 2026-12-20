@@ -344,6 +344,10 @@ function ffRender() {
   const verdict = meanDE < 2.5 ? 'Close to the film model' : meanDE < 4.5 ? 'A fair match to the film model' : 'A loose match to the film model';   // build 285: it is judged against the model, not against scans
   const pct = v => Math.max(0, Math.round(v * 100)) + '%';
   const warn = [];
+  for (const id of fpStack) {
+    const src = fpData && fpData.byId[id];
+    if (src && src[6]) warn.push(src[1] + ': ' + src[6]);
+  }
   if (!fpStack.length) warn.push('No filters set. The film was always used behind a yellow filter; without one, blue light reaches every channel.');
   else if (f.blue > 0.03) warn.push('This stack lets blue through (' + Math.round(f.blue * 100) + '% of what the camera records), which the film never saw.');
   if (f.r2[0] < 0.9) warn.push('Much of the 700 to 900nm infrared the film’s red layer recorded is blocked, so infrared-bright things will not come out as strongly.');

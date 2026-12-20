@@ -27,6 +27,10 @@ const CC_COMMIT='6c8ff04c18ebaee137a49ca09b89065c7aaba8ab';
 const CC_URL='https://github.com/CheeseCube312/Filter-Plotter-Data';
 
 const SOURCES={
+  kodak_w12_wr2:{who:'Eastman Kodak',doc:'KODAK WRATTEN 2 Optical Filter / 12 (Deep Yellow), typical diffuse-density chart',
+    url:'https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-12.pdf'},
+  hoya_intensifier:{who:'Hoya Filter USA',doc:'Red Intensifier light transmission chart',
+    url:'https://hoyafilterusa.com/pages/how-light-pollution-filters-work'},
   schott:{who:'SCHOTT AG',doc:'optical filter glass data: internal transmittance table and reflection factor for each glass',
     url:'https://www.schott.com/shop/advanced-optics/en/Matt-Filter-Plates/',got:'2026-10-17'},
   schott_pdf:{who:'SCHOTT AG',doc:'glass datasheet (PDF), internal transmittance table with the stated reflection factor applied'},
@@ -131,6 +135,8 @@ const PROV={
   w8:{s:'kodak_peed',m:'tab'},
   w9:{s:'kodak1928',m:'tab'},
   w12:{s:'kodak1928',m:'tab'},
+  w12_wr2:{s:'kodak_w12_wr2',m:'chart',span:[300,898],limit:'Above 898 nm held flat; off-scale stopband is an upper bound.'},
+  hy_intensifier:{s:'hoya_intensifier',m:'chart',span:[250,750],limit:'Above 750 nm estimated, not measured for the Hoya filter.'},
   w15:{s:'kodak1928',m:'tab'},
   w16:{s:'kodak1928',m:'tab'},
   w21:{s:'kodak1928',m:'tab'},
@@ -373,6 +379,7 @@ function ccFileURL(path){return CC_URL+'/blob/'+CC_COMMIT+'/filters_data/'+path.
 function provenanceRecord(f){
   const p=provenanceOf(f),M=PROV_METHOD[p.m]||PROV_METHOD.est,S=p.s?SOURCES[p.s]:null;
   const r={method:p.m,method_meaning:M.say,source:S?S.who:null,document:S?S.doc:null,url:S&&S.url||null,retrieved:S&&S.got||null};
+  if(p.span){ r.chart_range_nm=p.span.slice(); r.coverage_note=p.limit; }
   if(p.glass){
     const g=SCHOTT_GLASS[p.glass];
     r.document='SCHOTT '+p.glass+': internal transmittance table at '+g.d+'mm, reflection factor Pd '+g.pd+
@@ -398,6 +405,7 @@ function provenanceHTML(f){
   s+='<b>How:</b> '+escHTML(r.method_meaning)+'. ';
   if(r.digitised_file)s+='<b>Digitised by:</b> '+link(r.digitised_file,'CheeseCube312, Filter-Plotter-Data')+'. ';
   if(r.cross_check)s+='<b>Checked:</b> '+escHTML(r.cross_check)+'.';
+  if(r.chart_range_nm)s+=' <b>Chart covers:</b> '+r.chart_range_nm.join('–')+' nm. '+escHTML(r.coverage_note);
   return s;
 }
 
