@@ -559,6 +559,8 @@ const FILTERS=[
    +'earlier sigmoid fit (already anchored to this same table, 2.7pp max error) with the exact curve. Real '
    +'50%-crossing sits close to 517nm, matching the old fit\u2019s 518.7nm closely. Table covers 400-700nm; held '
    +'flat outside that range.'},
+ {id:'w12_wr2',g:'B5',mfr:'Kodak',n:'Kodak Wratten 2 No. 12',d:'Modern W12 · Kodak chart 300–898 nm',c:'#dcb944',
+  same:'Modern Wratten 2 minus-blue filter, separate from the vintage Wratten 12. Digitised from the vector line of Kodak’s typical diffuse-density chart, converted using T = 10^(-density). The off-scale stopband is stored as an upper bound (0.1%, density ≥3), not as a measured leak. Endpoint held below 300 nm and beyond the published trace at 898 nm; do not use those regions as measured values.'},
  {id:'w15',g:'B5',n:'Wratten 15',  d:'Dark yellow · real Kodak 1928 data',      c:'#d9ad3c',
   same:'REAL DATA \u2014 exact percentages transcribed from the same 1928 Kodak catalogue, p.64. Confirms what '
    +'the earlier fit already flagged: this is genuinely a bell/band shape, not a simple longpass step \u2014 rising '
@@ -1147,10 +1149,12 @@ const FILTERS=[
    +'literally why these are sold as "red enhancer" filters \u2014 modelled with the deepest notches here to match. '
    +'The other peaks are real but subtler in a consumer photography-grade filter compared to lab-grade calibration '
    +'glass (which is a much higher rare-earth concentration for maximum contrast); depths here are estimated '
-   +'proportionally weaker for the outer peaks rather than measured for this specific consumer product, since no '
-   +'published transmission chart exists for a specific branded photography didymium filter \u2014 peak '
+   +'proportionally weaker for the outer peaks rather than measured for a specific consumer product. '
+   +'Use the separate Hoya Red Intensifier entry for Hoya’s published curve where available. Peak '
    +'<i>positions</i> are the well-verified part, individual peak <i>depths</i> for a photography-grade filter '
    +'specifically are the estimated part'},
+ {id:'hy_intensifier',g:'B2',mfr:'Hoya',n:'Hoya Red Intensifier (Didymium)',d:'Hoya chart 250–750 nm · IR tail estimated',c:'#b9556b',
+  same:'Hoya USA’s chart for the Red Intensifier, digitised from the curve. Published trace used through 750 nm; above 750 nm the curve blends into the existing generic didymium model by 775 nm. The IR tail is not measured for this filter. This entry is not a verified match for the newer Hoya Starscape or for other brands of didymium.'},
  {id:'notch532',g:'B2',n:'532nm Notch',d:'Rejects green laser line · passes red+blue either side',c:'#b06fa8',
   bands:[{lo:360,ls:10,T:.88}],type:'interference',notch:[{c:532,w:8,d:.95}],
   same:'generic eBay-listed laser-line rejection filter (targets the doubled-Nd:YAG 532nm green line) \u2014 read from the '
