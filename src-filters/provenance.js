@@ -26,6 +26,10 @@
 const CC_COMMIT='6c8ff04c18ebaee137a49ca09b89065c7aaba8ab';
 const CC_URL='https://github.com/CheeseCube312/Filter-Plotter-Data';
 
+const MIDOPT_LIMIT='Typical manufacturer data, not a calibration of your individual filter. Outside 350–1100 nm is not verified by this table.';
+const MIDOPT_DB475_CONFLICT=' At 850 nm the printed point (85.78%) disagrees with the plotted curve (~94%); the prior chart-based 93.63% is retained rather than introducing an unverified dip.';
+const LEE_IR_ESTIMATE='Above 805 nm estimated: flat 90% extrapolation, not a per-filter IR measurement.';
+
 const SOURCES={
   kodak_w12_wr2:{who:'Eastman Kodak',doc:'KODAK WRATTEN 2 Optical Filter / 12 (Deep Yellow), typical diffuse-density chart',
     url:'https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-12.pdf'},
@@ -40,6 +44,12 @@ const SOURCES={
   edmund:{who:'Edmund Optics',doc:'product curve data (or the curve PDF where there is no interactive chart); marked “for reference only”',
     url:'https://www.edmundoptics.co.uk/'},
   lee:{who:'Lee Filters',doc:'published transmission graph for each gel, digitised by CheeseCube312',url:'https://leefilters.com/'},
+  midopt_db475:{who:'MidOpt',doc:'DB475/850 typical transmission data (350–1100 nm, samples every 10 nm)',url:'https://midopt.com/wp-content/uploads/specs/filters/DB475-850_Transmission_MidOpt-v10-2023.pdf'},
+  midopt_db550:{who:'MidOpt',doc:'DB550/850 typical transmission data (350–1100 nm, samples every 10 nm)',url:'https://midopt.com/wp-content/uploads/specs/filters/DB550-850_Transmission_MidOpt.pdf'},
+  midopt_db660:{who:'MidOpt',doc:'DB660/850 typical transmission data (350–1100 nm, samples every 10 nm)',url:'https://midopt.com/wp-content/uploads/specs/filters/DB660-850_Transmission_MidOpt.pdf'},
+  midopt_db850:{who:'MidOpt',doc:'DB850 typical transmission data (350–1100 nm, samples every 10 nm)',url:'https://midopt.com/wp-content/uploads/specs/filters/DB850_Transmission_MidOpt.pdf'},
+  midopt_tb475:{who:'MidOpt',doc:'TB475/550/850 typical transmission data (350–1100 nm, samples every 10 nm)',url:'https://midopt.com/wp-content/uploads/specs/filters/TB475-550-850_Transmission_MidOpt.pdf'},
+  midopt_tb550:{who:'MidOpt',doc:'TB550/660/850 typical transmission data (350–1100 nm, samples every 10 nm)',url:'https://midopt.com/wp-content/uploads/specs/filters/TB550-660-850_Transmission_MidOpt.pdf'},
   midopt:{who:'MidOpt',doc:'product transmission charts, digitised by CheeseCube312',url:'https://midopt.com/'},
   tangsinuo:{who:'Shijiazhuang Tangsinuo Optoelectronic',doc:'product transmission charts (sold under the same model numbers by Haisheng and others)'},
   hoya:{who:'Hoya',doc:'product transmission charts, digitised by CheeseCube312'},
@@ -223,14 +233,14 @@ const PROV={
   lb18:{s:'tangsinuo',m:'chart',cc:'Tangsinuo/Tangsinuo_0_LB18.tsv',ccd:0.6},
   lb19:{s:'tangsinuo',m:'chart',cc:'Tangsinuo/Tangsinuo_0_LB19.tsv',ccd:0.2},
   db395:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_DB395_870.tsv',ccd:0.0},
-  db475:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_DB475_850.tsv',ccd:0.0},
-  db550:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_DB550_850.tsv',ccd:0.0},
-  db660:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_DB660_850.tsv',ccd:0.0},
+  db475:{s:'midopt_db475',m:'tab',cc:'MidOpt/MidOpt_DB475_850.tsv',ccd:0.0,span:[350,1100],limit:MIDOPT_LIMIT+MIDOPT_DB475_CONFLICT},
+  db550:{s:'midopt_db550',m:'tab',cc:'MidOpt/MidOpt_DB550_850.tsv',ccd:0.0,span:[350,1100],limit:MIDOPT_LIMIT},
+  db660:{s:'midopt_db660',m:'tab',cc:'MidOpt/MidOpt_DB660_850.tsv',ccd:0.0,span:[350,1100],limit:MIDOPT_LIMIT},
   db735:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_DB735.tsv',ccd:0.0},
   db830:{s:'fedia',m:'fit'},
-  db850:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_DB850.tsv',ccd:0.0},
-  tb550:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_TB550_660_850.tsv',ccd:0.0},
-  tb475:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_TB475_550_850.tsv',ccd:0.0},
+  db850:{s:'midopt_db850',m:'tab',cc:'MidOpt/MidOpt_DB850.tsv',ccd:0.0,span:[350,1100],limit:MIDOPT_LIMIT},
+  tb550:{s:'midopt_tb550',m:'tab',cc:'MidOpt/MidOpt_TB550_660_850.tsv',ccd:0.0,span:[350,1100],limit:MIDOPT_LIMIT},
+  tb475:{s:'midopt_tb475',m:'tab',cc:'MidOpt/MidOpt_TB475_550_850.tsv',ccd:0.0,span:[350,1100],limit:MIDOPT_LIMIT},
   nf550:{s:'midopt',m:'chart',cc:'MidOpt/MidOpt_NF550.tsv',ccd:0.0},
   qb425:{s:'rapidspectra',m:'fit'},
   xb29:{s:'omega',m:'eye'},
@@ -343,7 +353,11 @@ function provenanceOf(f){
     const[glass,mm]=SCHOTT_IDS[f.id];
     return{s:'schott',m:mm==null?'tab':'der',glass,mm};
   }
-  if(PROV[f.id])return PROV[f.id];
+  if(PROV[f.id]){
+    const p=PROV[f.id];
+    if (p.s==='lee' && /^lee\d+$/.test(f.id)) return {...p,limit:LEE_IR_ESTIMATE};
+    return p;
+  }
   if(/^tl_/.test(f.id))return{s:'thorlabs',m:'tab'};
   if(/^eo_/.test(f.id))return{s:'edmund',m:'tab'};
   if(f.g==='Custom'||/^custom_/.test(f.id))return{s:'user',m:REAL_CURVES[f.id]!=null?'tab':'est'};
@@ -379,7 +393,8 @@ function ccFileURL(path){return CC_URL+'/blob/'+CC_COMMIT+'/filters_data/'+path.
 function provenanceRecord(f){
   const p=provenanceOf(f),M=PROV_METHOD[p.m]||PROV_METHOD.est,S=p.s?SOURCES[p.s]:null;
   const r={method:p.m,method_meaning:M.say,source:S?S.who:null,document:S?S.doc:null,url:S&&S.url||null,retrieved:S&&S.got||null};
-  if(p.span){ r.chart_range_nm=p.span.slice(); r.coverage_note=p.limit; }
+  if(p.span)r.chart_range_nm=p.span.slice();
+  if(p.limit)r.coverage_note=p.limit;
   if(p.glass){
     const g=SCHOTT_GLASS[p.glass];
     r.document='SCHOTT '+p.glass+': internal transmittance table at '+g.d+'mm, reflection factor Pd '+g.pd+
@@ -405,7 +420,8 @@ function provenanceHTML(f){
   s+='<b>How:</b> '+escHTML(r.method_meaning)+'. ';
   if(r.digitised_file)s+='<b>Digitised by:</b> '+link(r.digitised_file,'CheeseCube312, Filter-Plotter-Data')+'. ';
   if(r.cross_check)s+='<b>Checked:</b> '+escHTML(r.cross_check)+'.';
-  if(r.chart_range_nm)s+=' <b>Chart covers:</b> '+r.chart_range_nm.join('–')+' nm. '+escHTML(r.coverage_note);
+  if(r.chart_range_nm)s+=' <b>Published range:</b> '+r.chart_range_nm.join('–')+' nm.';
+  if(r.coverage_note)s+=' '+escHTML(r.coverage_note);
   return s;
 }
 
