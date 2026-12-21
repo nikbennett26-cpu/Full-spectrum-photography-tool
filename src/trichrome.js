@@ -120,15 +120,7 @@ async function triDecode(file) {
   const ext = (file.name.split('.').pop() || '').toUpperCase();
   const isRaw = RAW_EXT.includes(ext);
   if (isRaw && !($('cr2PreferPreview') && $('cr2PreferPreview').checked) && rawEngine.supported()) {
-    /* rawEngine.demosaic() records its result as "the open photo". Put back whatever the editor had, so decoding
-       a trichrome shot never changes the photo that is open there. */
-    const keep = { lr: rawEngine.lastResult, lg: rawEngine.lastGen, nr: rawEngine.nrPrev, open: document.body.classList.contains('rawOpen') };
-    let res;
-    try { res = await rawEngine.demosaic(demosaicPref(), file); }
-    finally {
-      rawEngine.lastResult = keep.lr; rawEngine.lastGen = keep.lg; rawEngine.nrPrev = keep.nr;
-      document.body.classList.toggle('rawOpen', keep.open);
-    }
+    const res = await rawEngine.demosaic(demosaicPref(), file, { publish: false });
     const img = triOrient(triBox([res.R, res.G, res.B], res.width, res.height, TRI_MAX), rawFlipToExif(res && res.flip));
     img.raw = true;
     return triNormalise(img);

@@ -100,7 +100,7 @@ function fpRenderResults() {
     hits.map(f => {
       const on = fpStack.includes(f[0]);
       return '<button type="button" class="fpHit' + (on ? ' on' : '') + '" role="option" aria-selected="' + on + '" data-id="' + fpEsc(f[0]) + '">' +
-        '<span class="fpHitN">' + fpEsc(f[1]) + '</span><span class="fpHitD">' + fpEsc(f[5] || '') + '</span>' +
+        '<span class="fpHitN">' + fpEsc(f[1]) + '</span><span class="fpHitD"' + (f[6] ? ' title="' + fpEsc(f[6]) + '"' : '') + '>' + fpEsc(f[6] || f[5] || '') + '</span>' +
         '<span class="fpHitA">' + (on ? '✓ on lens' : '+ Add') + '</span></button>';
     }).join('');
 }

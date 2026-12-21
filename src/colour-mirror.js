@@ -423,9 +423,22 @@ function brightnessF(s,bri){   // shader Brightness block, on encoded values; br
   cs=cs*(1+(hr-1)*Math.abs(bri));
   return s.map(v=>Math.max(0,Math.min(1,sh+(v-l)*cs)));
 }
+function blackPointF(s,blackPt){   // match the shader for the CPU LUT fallback
+  if (!(blackPt > 0)) return s;
+  const bp=blackPt/255, K=Math.min(2*bp,0.999), scale=(K-bp)/(1-bp);
+  return s.map(v=>{
+    const t=Math.max(0,Math.min(1,v/K)), tail=1-t;
+    const o=v>=K ? (v-bp)/(1-bp) : scale*(t*t+0.88*t*tail*tail);
+    return Math.max(0,Math.min(1,o));
+  });
+}
 function whitePointF(s,whitePt){   // shader White point shoulder
   const wp=whitePt/255, K=Math.max(1-2*wp,0.001), sK=K/(1-wp), span=Math.max(1-K,1e-5);
-  return s.map(v=>Math.max(0,Math.min(1, v<=K ? v/(1-wp) : 1-(1-sK)*Math.pow((1-v)/span,2))));
+  return s.map(v=>{
+    const t=Math.max(0,Math.min(1,(1-v)/span)), tail=1-t;
+    const mapped=v<=K ? v/(1-wp) : 1-(1-sK)*(t*t+0.88*t*tail*tail);
+    return Math.max(0,Math.min(1,mapped));
+  });
 }
 function curveSampleF(lut,ch,x){   // the shader reads the 1024-entry table with linear filtering at x*1023
   const n=lut.length/4, f=Math.max(0,Math.min(1,x))*(n-1), i=Math.min(Math.floor(f),n-2), t=f-i;
@@ -555,13 +568,7 @@ function pipelineRGB(r,g,b,matrix,pre,post,exposure,hueFrac,satFactor,blackPt,lu
   [mr,mg,mb]=gamutMapF(mr,mg,mb,satPreserve);
   let sr=linearToSrgbF(mr),sg=linearToSrgbF(mg),sb=linearToSrgbF(mb);
   if(ex.brightness) [sr,sg,sb]=brightnessF([sr,sg,sb],ex.brightness);   // the shader runs Brightness before the black point
-  if(blackPt>0){
-    const bp=blackPt/255;
-    // soft toe, mirroring the shader — see its comment
-    const K=Math.min(2*bp,0.999), sK=(K-bp)/(1-bp);
-    const _toe=v=>{const o = v>=K ? (v-bp)/(1-bp) : sK*Math.pow(v/K,2); return Math.max(0,Math.min(1,o));};
-    sr=_toe(sr); sg=_toe(sg); sb=_toe(sb);
-  }
+  if(blackPt>0) [sr,sg,sb]=blackPointF([sr,sg,sb],blackPt);
   if(ex.whitePt>0) [sr,sg,sb]=whitePointF([sr,sg,sb],ex.whitePt);
   if(ex.curveLut) [sr,sg,sb]=toneCurveF([sr,sg,sb],ex.curveLut,!!ex.curveLum);
   if(hueFrac!==0||satFactor!==1||vibrance!==0){
