@@ -1741,15 +1741,24 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
 
       float target_lum;
       if (hi < 0.0) {
-        float k               = -hi;
-        float delta_base      = max(luma_base - L_PIVOT, 0.0);
-        float comp_strength   = k * 2.2;
-        float comp_delta      = delta_base / (1.0 + comp_strength * (delta_base / (1.0 + delta_base * 0.35)));
-        float target_base     = L_PIVOT + comp_delta;
-        float restoration     = 1.0 + k * (tb ? 0.25 : 0.55);
-        float recovered       = target_base * exp2(soft_log * restoration);
-        float blend           = smoothstep(L_PIVOT, L_PIVOT + 0.35, hGate);
-        target_lum            = mix(lum, recovered, blend);
+        float k = -hi;
+        /* A small dark subject can disappear from the downsampled tone
+           guide. Trust the actual pixel more when it disagrees with its
+           neighbourhood, so a bright sky cannot darken a darker treetop
+           just because both share a guide texel. */
+        float ownWeight = smoothstep(0.10, 0.55, abs(log_det));
+        float base = mix(luma_base, lum, ownWeight);
+        float delta = max(base - L_PIVOT, 0.0);
+        float legacy = delta / (1.0 + 2.2 * k * delta / (1.0 + 0.35 * delta));
+        /* Retain a slope through the brightest tones. Blending a gentle
+           soft knee into the old shoulder prevents pale bands crowding
+           together at strong settings, without a hard white-point kink. */
+        float open = delta * (1.0 - 0.52 * k * delta / (0.14 + delta));
+        float recoveredBase = L_PIVOT + mix(legacy, open, 0.64);
+        float detail = clamp(soft_log, -0.18, 0.18) * (1.0 - ownWeight);
+        float recovered = lum * (recoveredBase / max(base, 1e-4)) * exp2(detail * (0.14 * k));
+        float blend = smoothstep(L_PIVOT, L_PIVOT + 0.35, base);
+        target_lum = mix(lum, min(lum, recovered), blend);
       } else {
         float boost           = hi * 0.70;
         float delta_base      = max(luma_base - L_PIVOT, 0.0);
@@ -1821,29 +1830,30 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
       vec3  out_rgb;
 
       if (sh >= 0.0) {
-        /* LIFT — unchanged RapidRAW polynomial lift + detail preservation,
-           exactly as before: high-order curve concentrated in deep shadow,
-           fading to zero by mid-grey, with a detail-preservation pass so
-           lifted texture doesn't wash out. */
-        /* The lift curve is stretched along the tone axis by the range (and scaled with it, so its steepness, and
-           with it the guarantee that tones stay in order, is the same at every range). At 1.0 it is unchanged. */
+        /* The lower toe leaves more of the darkest values alone; otherwise
+           lifting a low-signal patch mainly reveals its noise. Judge it by
+           the darker of the pixel and region, so a near-black twig cannot
+           inherit a stronger lift from a brighter broad region. */
         float tpw = clamp(t_pixel / u_shW, 0.0, 1.0);
+        float floorRef = min(t_pixel, pow(max(lum, 1e-7), 0.4545)) / u_shW;
+        float darkGuard = mix(0.35, 1.0, smoothstep(0.025, 0.19, floorRef));
         float shadow_lift = sh * u_shW * tpw * pow(max(1.0 - tpw, 0.0), 4.5);
-        float lift_amount = max(shadow_lift, 0.0);
+        /* Bring the gain continuously back to one at the shadow range
+           boundary rather than turning it off at a hard cutoff. */
+        float rangeFade = 1.0 - smoothstep(0.55 * SHP, SHP, pS);
+        float lift_amount = max(shadow_lift * darkGuard * rangeFade, 0.0);
         float t_curved    = max(t_pixel + lift_amount, 0.0);
 
         float shadow_pivot  = 0.2 * u_shW;
         float stretch       = 1.0 + (lift_amount * 1.3);
         float t_contrasted  = shadow_pivot + (t_curved - shadow_pivot) * stretch;
         float final_t       = max(mix(t_curved, t_contrasted, 0.85), 0.0);
-        new_lum = pow(final_t, 2.2);
-
-        luma_ratio = new_lum / safe_lum;
+        luma_ratio = pow(max(1.0, final_t / max(t_pixel, 1e-5)), 2.2);
         out_rgb = c * luma_ratio;
 
         float detail         = tb ? 1.0 : t_pixel / max(t_blurred, 0.0001);   // against a base the gain already carries the texture
         float safe_detail    = clamp(detail, 0.8, 1.25);
-        float noise_protect  = smoothstep(0.0, 0.08, t_blurred);
+        float noise_protect  = smoothstep(0.045, 0.18, t_blurred / u_shW);
         float detail_amp     = 1.0 + (lift_amount * 1.2 * noise_protect);
         float enhanced       = pow(safe_detail, detail_amp);
         float detail_correct = pow(enhanced / safe_detail, 2.2);
@@ -2101,6 +2111,23 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
     return linearToSrgb(gamutMapT(lin, pullLoc));
   }
 
+  // A lateral fringe is a displaced shared edge, not a colour to erase.
+  // Match each shifted channel to the green edge's position, allowing for
+  // different colour on either side. Reject inverted/colour-only edges and
+  // a shift that makes an already aligned edge worse.
+  float caEdgeMatch(float here, float moved, vec2 sides, float gSpan, float alongG) {
+    float channelSpan = sides.y - sides.x;
+    if (channelSpan * gSpan <= 0.0) return here;
+    float expected = mix(sides.x, sides.y, alongG);
+    float before = abs(here - expected);
+    float after = abs(moved - expected);
+    float scale = max(abs(sides.x), abs(sides.y));
+    float noise = 0.0015 + 0.012 * scale;
+    float edge = smoothstep(noise * 2.0, noise * 6.0, abs(channelSpan));
+    float confidence = smoothstep(noise, noise * 3.0, before - after);
+    return mix(here, moved, edge * confidence);
+  }
+
   void main() {
     if (u_srcProbe > 0.5) { gl_FragColor = vec4(clamp(srcEnc(v_texCoord), 0.0, 1.0), 1.0); return; }   // build 164: source guide pass
     /* Build 185, Show dust (like Lightroom's Visualise spots): the source's brightness minus its own local average, hugely
@@ -2120,8 +2147,30 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
        which is what they are comparing against anyway. */
     if (u_caR != 0.0 || u_caB != 0.0) {
       vec2 caD = v_texCoord - vec2(0.5);
-      texColor.r = texture2D(u_image, vec2(0.5) + caD * (1.0 + u_caR)).r;
-      texColor.b = texture2D(u_image, vec2(0.5) + caD * (1.0 + u_caB)).b;
+      vec2 radialPx = caD / u_texelSize;
+      float radiusPx = length(radialPx);
+      if (radiusPx > 1e-4) {
+        vec2 shiftR = caD * u_caR, shiftB = caD * u_caB;
+        float cr = u_caR == 0.0 ? texColor.r : texture2D(u_image, v_texCoord + shiftR).r;
+        float cb = u_caB == 0.0 ? texColor.b : texture2D(u_image, v_texCoord + shiftB).b;
+        if (max(abs(cr - texColor.r), abs(cb - texColor.b)) > 0.0015) {
+          // Bracket the displaced edge. Scale the minimum footprint with
+          // resolution so an export does not use a much tighter test than
+          // the working preview. The user's displacement stays radial.
+          float spanPx = max(1.45 * max(1.0, u_nrScale),
+                             radiusPx * max(abs(u_caR), abs(u_caB)) + 0.8 * max(1.0, u_nrScale));
+          vec2 offset = (radialPx / radiusPx) * spanPx * u_texelSize;
+          vec3 lo = texture2D(u_image, v_texCoord - offset).rgb;
+          vec3 hi = texture2D(u_image, v_texCoord + offset).rgb;
+          float dg = hi.g - lo.g;
+          float gate = smoothstep(0.004, 0.025 + 0.025 * max(abs(lo.g), abs(hi.g)), abs(dg));
+          if (gate > 0.0) {
+            float atG = clamp((texColor.g - lo.g) / dg, 0.0, 1.0);
+            texColor.r = mix(texColor.r, caEdgeMatch(texColor.r, cr, vec2(lo.r, hi.r), dg, atG), gate);
+            texColor.b = mix(texColor.b, caEdgeMatch(texColor.b, cb, vec2(lo.b, hi.b), dg, atG), gate);
+          }
+        }
+      }
     }
 
     /* ---------- LINEAR STAGE ----------
@@ -2418,45 +2467,68 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
       /* ---- CHROMA PASS ---- */
       if (chromaAmt > 0.001) {
         float cCurve   = sqrt(chromaAmt);
-        float strideC  = mix(2.0, 3.5, cCurve);
-        float cSpatN   = -1.0 / max(2.0 * strideC * strideC, 1e-6);
-        float lumaTol  = mix(0.12, 0.04, cCurve) * nrT;
-        float lumaN    = -1.0 / max(2.0 * lumaTol  * lumaTol,  1e-6);
-        float chromTol = mix(0.20, 0.08, cCurve) * nrT;
-        float chromN   = -1.0 / max(2.0 * chromTol * chromTol, 1e-6);
+        float strideC  = mix(1.6, 3.0, cCurve);
+        float spatial = mix(1.5, 2.0, smoothstep(1.0, 2.5, nrS));
+        float cSpatN = -0.5 / (spatial * spatial);
+        // Do not scale the gates in direct proportion to the footprint: at
+        // export resolution that was wide enough to admit opposite edges.
+        float noiseScale = sqrt(min(nrT, 4.0));
+        float lumaTol = mix(0.08, 0.052, cCurve) * min(noiseScale, mix(1.25, 1.08, cCurve));
+        float chromTol = mix(0.13, 0.085, cCurve) * noiseScale;
+        float chromN = -0.5 / (chromTol * chromTol);
 
-        float cRY = cRefRGB.r - cRef;
-        float cBY = cRefRGB.b - cRef;
-        float jx2 = (h3 - 0.5) * strideC * 0.5;
-        float jy2 = (h4 - 0.5) * strideC * 0.5;
-
-        float sumR = cRY, sumB2 = cBY, wSum = 1.0;
+        // The actual pixel defines the edge, not the four-pixel average
+        // used by the luminance pass. A narrow branch can be absent from
+        // that average even though it exists in the full-size export.
+        vec2 cRB = cChroma.rb;
+        vec2 unit = u_texelSize * nrS;
+        float jx2 = (h3 - 0.5) * 0.5;
+        float jy2 = (h4 - 0.5) * 0.5;
+        vec2 sumC = cRB;
+        float wSum = 1.0;
+        vec2 quietSum = vec2(0.0);
+        float quietN = 0.0;
         for (int dy = -2; dy <= 2; dy++) {
           for (int dx = -2; dx <= 2; dx++) {
             if (dx == 0 && dy == 0) continue;
-            vec2 off  = vec2(float(dx) * strideC + jx2,
-                             float(dy) * strideC + jy2) * u_texelSize * nrS + nrHalf;
-            vec3 ns   = stage1At(v_texCoord + off);
-            float nl  = dot(ns, LUMW);
-            float nRY = ns.r - nl;
-            float nBY = ns.b - nl;
-            float r2  = float(dx*dx + dy*dy);
-            float wS  = exp(r2 * cSpatN);
-            float dl  = nl - cRef;
-            float wL  = exp(dl * dl * lumaN);
-            float dr  = nRY - cRY;
-            float db2 = nBY - cBY;
-            float wC  = exp((dr*dr + db2*db2) * chromN);
-            float w   = wS * wL * wC;
-            sumR     += nRY * w;
-            sumB2    += nBY * w;
-            wSum     += w;
+            vec2 dxy = vec2(float(dx), float(dy));
+            float r2 = dot(dxy, dxy);
+            bool inner = r2 <= 2.0;
+            // Keep eight close samples to catch thin structure; outer
+            // ones still reach coarser blotches without an extra read.
+            vec2 off = inner ? dxy : dxy * strideC + vec2(jx2, jy2);
+            vec3 ns = stage1At(v_texCoord + off * unit);
+            float nl = dot(ns, LUMW);
+            vec2 nRB = ns.rb - vec2(nl);
+            float dl = abs(nl - cLuma);
+            float wL = 1.0 - smoothstep(lumaTol * 0.48, lumaTol, dl);
+            vec2 dc = nRB - cRB;
+            float diffC = dot(dc, dc);
+            float wC = exp(diffC * chromN) *
+              (1.0 - smoothstep(chromTol * chromTol * 1.44, chromTol * chromTol * 5.29, diffC));
+            float w = exp(r2 * cSpatN) * wL * wC;
+            sumC += nRB * w;
+            wSum += w;
+            // Rescue an isolated colour outlier in a dark, otherwise quiet
+            // patch. An actual colour edge cannot pass near-unanimous local
+            // agreement plus the centre brightness/saturation gates.
+            if (inner) {
+              float q = wL * (1.0 - smoothstep(0.045, 0.085, length(nRB)));
+              quietSum += nRB * q;
+              quietN += q;
+            }
           }
         }
-        float fRY = sumR  / max(wSum, 1e-6);
-        float fBY = sumB2 / max(wSum, 1e-6);
-        float nRY = mix(center.r - cLuma, fRY, chromaAmt);
-        float nBY = mix(center.b - cLuma, fBY, chromaAmt);
+        vec2 filtered = sumC / wSum;
+        vec2 quiet = quietSum / max(quietN, 1e-6);
+        float residual = length(cRB - quiet);
+        float speck = smoothstep(5.5, 7.2, quietN) *
+          (1.0 - smoothstep(0.25, 0.44, cLuma)) *
+          smoothstep(0.045, 0.10, residual) *
+          (1.0 - smoothstep(0.15, 0.24, length(cRB)));
+        filtered = mix(filtered, quiet, 0.80 * speck);
+        float nRY = filtered.x;
+        float nBY = filtered.y;
         /* G derived from luma constraint: r*Wr + g*Wg + b*Wb = luma */
         float nGY = -(LUMW.r * nRY + LUMW.b * nBY) / LUMW.g;
         newChroma = vec3(nRY, nGY, nBY);
@@ -2476,7 +2548,7 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
         vec3 chromaRgb = vec3(outLuma) + newChroma;
         float chromaLum = dot(chromaRgb, LUMW);
         if (chromaLum > 0.001) chromaRgb *= outLuma / chromaLum;
-        outRgb = mix(outRgb, chromaRgb, chromaAmt);
+        outRgb = mix(outRgb, chromaRgb, chromaAmt * chromaAmt);
       }
 
       texColor.rgb = srcClamp(outRgb);
@@ -2495,17 +2567,17 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
 
        Two choices that matter:
 
-       LUMINANCE ONLY. The correction is computed on luma and added equally to
-       all three channels, so colour is carried through untouched. Sharpening
-       the channels independently amplifies chroma noise into coloured
-       speckle, which on gained IR material is exactly the artefact you do not
-       want more of.
+       LUMINANCE ONLY. A single luminance ratio scales all three channels
+       instead of sharpening them independently. Sharpening
+       individual channels would amplify chroma noise into coloured speckle,
+       particularly on gained IR material.
 
        THRESHOLDED. A plain unsharp mask amplifies everything, noise
        included, in proportion to how flat the area is -- which is backwards,
        since flat areas are where noise is most visible and detail least. The
-       correction is scaled by how much local structure there is, so an edge
-       gets the full amount and a flat noisy sky gets almost none. */
+       correction is scaled by how much local structure there is, so a flat,
+       noisy sky gets almost none. At strong edges, an independent limiter
+       bounds both bright and dark ringing. */
     if (u_sharpen > 0.0) {
       /* RapidRAW-style two-scale sharpening + deconvolution + diagonal AA.
          Ported from RapidRAW apply_sharpen (shader.wgsl).
@@ -2557,7 +2629,8 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
       float thr = max(u_sharpenMask * 0.15, 1e-4);
       float g0  = smoothstep(thr * 0.20, thr * 0.85, d0 < 0.0 ? -d0 : d0);
       float g1  = smoothstep(thr * 0.12, thr * 0.55, d1 < 0.0 ? -d1 : d1);
-      float boost = (d0 * 1.25 * g0 + d1 * 0.25 * g1) * u_sharpen;
+      float fine = d0 * 1.25 * g0;
+      float coarse = d1 * 0.25 * g1;
 
       /* 5×5 Laplacian deconvolution kernel (RapidRAW coefficients).
          kw[i]: 0.01853, -0.21023, 1.38348, -0.21023, 0.01853
@@ -2593,17 +2666,15 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
       }
       float deconv = (acc - lumC) * clamp(u_sharpen * 0.60, 0.0, 1.0);
 
-      float rng   = max(hi_s - lo_s, 1e-5);
-      float l_new = boost + deconv + lumC;
-      /* Soft limit — RapidRAW sharpen_soft_limit */
-      float lo_lim = lo_s - rng * 0.06;
-      float hi_lim = hi_s + rng * 0.10;
-      float margin = rng * 0.12;
-      if (l_new > hi_lim) {
-        float e = l_new - hi_lim; l_new = hi_lim + e / (1.0 + e / max(margin, 1e-5));
-      } else if (l_new < lo_lim) {
-        float e = lo_lim - l_new; l_new = lo_lim - e / (1.0 + e / max(margin, 1e-5));
-      }
+      float rng = max(hi_s - lo_s, 1e-5);
+      /* Protect near-flat areas on all paths, including the coarse taps
+         beyond the local kernel and the deconvolution term. Masking at zero
+         still allows weak texture; no extra texture reads are needed. */
+      float gate = mix(1.0, smoothstep(thr * 0.42, thr * 1.25, rng),
+                       smoothstep(0.0, 0.16, u_sharpenMask));
+      float hardEdge = smoothstep(0.09, 0.30, rng);
+      float l_new = lumC + gate * (deconv + u_sharpen *
+        (fine + coarse * (1.0 - 0.75 * hardEdge)));
 
       /* Diagonal anti-aliasing: blend toward tangential average on staircase edges */
       float g2 = gx * gx + gy * gy;
@@ -2624,8 +2695,20 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
           float safe_tn = max(tn, lumC * 0.6);
           float l_tan = (safe_tp + safe_tn + lumC * 2.0) * 0.25;
           float l_aa  = l_tan + (l_new - lumC);
-          l_new = mix(l_new, l_aa, min(aa, 0.5));
+          l_new = mix(l_new, l_aa, min(aa, 0.5) * gate * u_sharpen);
         }
+      }
+
+      /* Apply the envelope after all three components. Keep room for fine
+         texture, but on a hard edge constrain the overshoot to a fraction
+         of the local contrast. The shoulder is continuous at the limit. */
+      float lo_lim = lo_s - rng * mix(0.06, 0.002, hardEdge);
+      float hi_lim = hi_s + rng * mix(0.10, 0.002, hardEdge);
+      float margin = max(rng * mix(0.12, 0.002, hardEdge), 1e-6);
+      if (l_new > hi_lim) {
+        float e = l_new - hi_lim; l_new = hi_lim + e / (1.0 + e / margin);
+      } else if (l_new < lo_lim) {
+        float e = lo_lim - l_new; l_new = lo_lim - e / (1.0 + e / margin);
       }
 
       /* Shadow/highlight protection */
@@ -3091,61 +3174,38 @@ uniform float u_skyL;          // the typical lightness of the sky; anything cle
 
     if (u_blackPt > 0.0) {
       float bp = u_blackPt / 255.0;
-      /* Soft toe rather than a hard clip. Rescaling and clamping sent
-         everything below the threshold to exactly 0 with no separation left
-         between any of it — which on a night shot is most of the frame, and
-         once crushed it is gone from the export as well. The toe keeps the
-         rescale identical above roughly a fifth of the range and rolls the
-         bottom off instead, so the black point can be set hard while the
-         darkest tones still hold some order. Mirrored from softKnee's shape,
-         flipped to act on the low end, so the file has one curve and not two.
-
-         Still reported to the clipping overlay: the toe compresses shadow
-         detail heavily even where it does not flatten it outright, and that
-         is worth seeing. */
+      /* Keep the true black endpoint and the existing linear rescale above
+         the knee. The old quadratic has zero slope at black, packing much
+         of the darkest texture into the same few output levels. Lift its
+         lower toe with t*(1-t)^2: zero at black, zero with zero derivative
+         at the knee, and monotone at every supported setting. */
       vec3 lifted = (srgb - bp) / (1.0 - bp);
+      /* Keep the existing compression warning for values below the nominal
+         threshold, even when the soft toe hasn't clipped them outright. */
       g_under = max(g_under, -min(min(lifted.r, lifted.g), lifted.b));
-      /* The toe has to act on the INPUT, not on the lifted value: anything
-         below the black point is already negative by then and clamps to zero
-         before a curve can see it. Below a knee at twice the black point the
-         response is quadratic, above it the ordinary linear rescale. Two
-         times is not arbitrary — it is the only knee where the quadratic's
-         slope matches the line's exactly, so the join is invisible with no
-         constant to tune. */
       float K = min(2.0 * bp, 0.999);
       float scaleAtK = (K - bp) / (1.0 - bp);
-      vec3 soft;
-      soft.r = srgb.r >= K ? lifted.r : scaleAtK * pow(srgb.r / K, 2.0);
-      soft.g = srgb.g >= K ? lifted.g : scaleAtK * pow(srgb.g / K, 2.0);
-      soft.b = srgb.b >= K ? lifted.b : scaleAtK * pow(srgb.b / K, 2.0);
+      vec3 t = clamp(srgb / K, 0.0, 1.0);
+      vec3 tail = 1.0 - t;
+      vec3 toe = scaleAtK * (t * t + 0.88 * t * tail * tail);
+      vec3 soft = mix(toe, lifted, step(vec3(K), srgb));
       srgb = clamp(soft, 0.0, 1.0);
     }
 
     if (u_whitePt > 0.0) {
       float wp = u_whitePt / 255.0;
-      /* Mirror of the black point's soft toe above, same reasoning at the
-         opposite end: a hard rescale-and-clip sends everything above the
-         threshold to exactly 1.0 with no separation left between any of
-         it — a flat blown highlight, which is precisely what this control
-         exists to avoid rather than manufacture. The shoulder keeps the
-         rescale identical below the knee and rolls the top off instead, so
-         the white point can be pulled down hard while the brightest tones
-         still hold some order.
-         Knee and continuity built the same way as the black point's (knee
-         at twice the distance from the anchor, scale matched at the knee)
-         but mirrored rather than re-derived from scratch, and not
-         separately re-checked for monotonicity across the full slider
-         range the way the black point's was — worth that check if a
-         strong setting is ever seen to invert tone order near white. */
+      /* Keep the existing linear midtone response and pure white. The old
+         quadratic shoulder lost slope near white and packed pale tones
+         into the same few export levels. A bounded mirror of the dark
+         toe keeps the shoulder smooth at the knee and at white. */
       vec3 rescaled = srgb / (1.0 - wp);
       g_over = max(g_over, max(max(rescaled.r, rescaled.g), rescaled.b) - 1.0);
       float K = max(1.0 - 2.0 * wp, 0.001);
       float scaleAtK = K / (1.0 - wp);
-      vec3 span = vec3(max(1.0 - K, 1e-5));
-      vec3 shoulder;
-      shoulder.r = srgb.r <= K ? rescaled.r : 1.0 - (1.0 - scaleAtK) * pow((1.0 - srgb.r) / span.r, 2.0);
-      shoulder.g = srgb.g <= K ? rescaled.g : 1.0 - (1.0 - scaleAtK) * pow((1.0 - srgb.g) / span.g, 2.0);
-      shoulder.b = srgb.b <= K ? rescaled.b : 1.0 - (1.0 - scaleAtK) * pow((1.0 - srgb.b) / span.b, 2.0);
+      vec3 t = clamp((1.0 - srgb) / (1.0 - K), 0.0, 1.0);
+      vec3 tail = 1.0 - t;
+      vec3 soft = 1.0 - (1.0 - scaleAtK) * (t * t + 0.88 * t * tail * tail);
+      vec3 shoulder = mix(rescaled, soft, step(vec3(K), srgb));
       srgb = clamp(shoulder, 0.0, 1.0);
     }
 

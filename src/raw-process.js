@@ -590,12 +590,19 @@ const rawEngine = (function () {
     return typeof Worker === 'function' && typeof WebAssembly === 'object';
   }
   function loadClient() {
-    if (!clientP) clientP = import(new URL('libraw-wasm-gpl3/glue/libraw-gpl3.client.mjs', document.baseURI).href)   /* resolved against the page: import() in a script file is relative to the script */;
+    if (!clientP) {
+      const url = new URL('libraw-wasm-gpl3/glue/libraw-gpl3.client.mjs', document.baseURI);
+      // The site caches JavaScript for offline use. Version the decoder client
+      // separately so a cached pre-cancellation client cannot run with this loader.
+      url.searchParams.set('b', 'raw-load-1');
+      clientP = import(url.href).catch(e => { clientP = null; throw e; });
+    }
     return clientP;
   }
 
   return {
     supported,
+    prepare() { if (supported()) loadClient().catch(() => {}); },
     lastResult: null,
     // Recorded by loadFile() when a RAW is opened, so demosaic() can act on
     // the file already in hand without a second file picker.
@@ -616,21 +623,20 @@ const rawEngine = (function () {
        path. The client module lazily respawns a fresh worker on the next
        call regardless, so this costs a little startup time per RAW rather
        than accumulating it. */
-    async demosaic(qual = 'amaze', file = sourceFile) {
+    async demosaic(qual = 'amaze', file = sourceFile, { bytes, signal, publish = true, generation = loadToken } = {}) {
       if (!supported()) throw new Error('this browser lacks Web Worker / WebAssembly support');
       if (!file) throw new Error('no RAW file is currently open to decode');
-      const { demosaicRawInWorker, disposeWorker } = await loadClient();
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      try {
-        const res = await demosaicRawInWorker(bytes, qual, { preWb: preWbPref() });
+      const preWb = preWbPref();
+      const [{ demosaicRawInWorker }, buf] = await Promise.all([loadClient(), bytes || file.arrayBuffer()]);
+      if (signal?.aborted) throw new DOMException('RAW decode superseded', 'AbortError');
+      const res = await demosaicRawInWorker(buf, qual, { preWb }, { signal });
+      if (publish && !signal?.aborted && generation === loadToken) {
         this.lastResult = res;
-        this.lastGen = loadToken;   // which photo it belongs to: nothing may rebuild a later photo from it
+        this.lastGen = generation;
         this.nrPrev = null;
-        if (typeof document !== 'undefined') document.body.classList.add('rawOpen');
-        return res;
-      } finally {
-        if (typeof disposeWorker === 'function') disposeWorker();
+        document.body.classList.add('rawOpen');
       }
+      return res;
     },
   };
 })();
@@ -806,6 +812,7 @@ async function sniffFileExt(file) {
    Each load takes a ticket. After every await it checks whether a newer load
    has started and bails out if so, leaving the newest one to finish alone. */
 let loadToken = 0;
+let fileRequestToken = 0, activeFileLoad = null;
 
 /* A plain `new Promise(r => cv.toBlob(r, 'image/png'))` has no failure
    path at all: if toBlob never calls its callback — seen on some browsers
@@ -873,19 +880,32 @@ function rawFullDeferred(res, file) {
 /* body.imgLoading is on for as long as a photo is being opened, so the home page's file slot can show work happening. */
 async function loadFile(file) {
   if (!file) return;
-  if (typeof videoIntercept === 'function') { file = await videoIntercept(file); if (!file) return; }   /* build 298: a video opens on one frame */
-  // build 210: a RAW opened before any decode option was picked asks how to decode it first (src/decode-tip.js)
+  const request = ++fileRequestToken;
+  if (typeof videoIntercept === 'function') { file = await videoIntercept(file); if (!file || request !== fileRequestToken) return; }
   if (typeof decodeTipAsk === 'function' && !(await decodeTipAsk(file))) return;
-  try { if (window.dockLooks) window.dockLooks(); } catch (e) {}   /* build 347: each new photo starts back on Looks */
+  if (request !== fileRequestToken) return;
+  const owner = new AbortController();
+  if (activeFileLoad) activeFileLoad.abort();
+  activeFileLoad = owner;
+  try { if (window.dockLooks) window.dockLooks(); } catch (e) {}
   document.body.classList.add('imgLoading');
-  try { if (window.stPhotoInfo) window.stPhotoInfo(file); } catch (e) {}   /* build 394: camera details line */
-  try { return await loadFileInner(file); }
-  finally { document.body.classList.remove('imgLoading'); }
+  try { if (window.stPhotoInfo) window.stPhotoInfo(file); } catch (e) {}
+  try { return await loadFileInner(file, owner.signal); }
+  finally {
+    if (activeFileLoad === owner) {
+      activeFileLoad = null;
+      document.body.classList.remove('imgLoading');
+    }
+  }
 }
-async function loadFileInner(file) {
+async function loadFileInner(file, signal) {
   const myToken = ++loadToken;
-  const stale = () => myToken !== loadToken;
-  if (RAW_EXT.includes((file.name.split('.').pop() || '').toUpperCase())) rawProgStart(0, file.name);   // build 156
+  const stale = () => myToken !== loadToken || signal.aborted;
+  const namedExt = (file.name.split('.').pop() || '').toUpperCase();
+  if (RAW_EXT.includes(namedExt)) {
+    rawProgStart(0, file.name);
+    if (!$('cr2PreferPreview')?.checked) rawEngine.prepare();
+  }
   /* Build 150: take the bytes into memory now, once. On Android a picked File is only a reference to the provider's
      content, and that permission can lapse later (after the app goes to the background, or simply a while after the
      pick). Every later read then threw NotReadableError: the full-sensor decode after the preview, a re-decode when a
@@ -893,8 +913,16 @@ async function loadFileInner(file) {
      failed ... permission problems", falling back to the preview). Reading it straight away and working from the copy
      makes all of those independent of the provider. Done after the token bump, which restoreSession() relies on
      happening synchronously. */
+  let sourceBytes, isSourceJpeg = false;
   try {
-    file = new File([await file.arrayBuffer()], file.name, { type: file.type, lastModified: file.lastModified });
+    sourceBytes = await file.arrayBuffer();
+    if (stale()) return;
+    if (sourceBytes.byteLength === 0) throw new Error('empty file');
+    // Keep the Android-provider-safe copy. Transfer the originating buffer
+    // to the decoder rather than reading the new File back into another one.
+    const sig = new Uint8Array(sourceBytes, 0, Math.min(2, sourceBytes.byteLength));
+    isSourceJpeg = sig[0] === 0xff && sig[1] === 0xd8;
+    file = new File([sourceBytes], file.name, { type: file.type, lastModified: file.lastModified });
   } catch (e) {
     if (stale()) return;
     rawProgEnd();
@@ -974,6 +1002,12 @@ async function loadFileInner(file) {
      PNG blob, so everything downstream — working canvas, full-size export,
      session restore — keeps treating it as an ordinary lossless image and
      needs no knowledge that a TIFF was involved. */
+  if (stale()) return;
+  if (!RAW_EXT.includes(ext) || $('cr2PreferPreview')?.checked) sourceBytes = null;
+  const decodeThisRaw = () => {
+    const bytes = sourceBytes; sourceBytes = null;
+    return rawEngine.demosaic(demosaicPref(), file, { bytes, signal, generation: myToken });
+  };
   if (TIFF_EXT.includes(ext)) {
     // Already-developed pixel data, not a sensor mosaic — nothing for the
     // RAW decoder to act on, same as an ordinary JPEG/PNG.
@@ -982,6 +1016,7 @@ async function loadFileInner(file) {
     let cv = null;
     try { cv = await tiffToCanvas(await file.arrayBuffer()); }
     catch (e) {
+      if (stale()) return;
       rawProgEnd(); alert('This TIFF could not be read.\n\n' + e.message + '\n\nRe-export as uncompressed, LZW or ZIP, 8 or 16-bit, untiled.');
       return;
     }
@@ -989,6 +1024,7 @@ async function loadFileInner(file) {
     try {
       src = await canvasToBlobSafe(cv, 'TIFF');
     } catch (e) {
+      if (stale()) return;
       console.error(e);
       rawProgEnd(); alert('The TIFF could not be prepared \u2014 ' + e.message);
       return;
@@ -1040,6 +1076,7 @@ async function loadFileInner(file) {
       rawProgStart(1, demosaicPrefName());
       await new Promise(r => setTimeout(r, 30));
       try {
+        if (stale()) return;
         // res was previously `const`, block-scoped to just this try —
         // out of scope by the time the background full-res IIFE further
         // down tried to read it (a plain ReferenceError, confirmed via a
@@ -1047,7 +1084,7 @@ async function loadFileInner(file) {
         // export and Expand silently fell back to working size. Assigning
         // the outer-scoped `res` declared above instead of shadowing it
         // here is the fix -- same value, now actually reachable later.
-        res = await rawEngine.demosaic(demosaicPref(), file);
+        res = await decodeThisRaw();
         if (stale()) {
           console.warn('AMaZE: load went stale after demosaic() resolved \u2014 a newer load started while this one was decoding, so this result was discarded.');
           return;
@@ -1055,6 +1092,7 @@ async function loadFileInner(file) {
         rawProgStart(2);
         cv = rawEngineResultToCanvas(res, $('camSpaceSwap') && $('camSpaceSwap').checked, getCamSpaceSwapMatrix(), getCamSpaceSwapName());
       } catch (e) {
+        if (stale()) return;
         console.warn('AMaZE decode failed:', e);
         amazeErr = e && e.message ? e.message : String(e);
         cv = null;
@@ -1121,11 +1159,13 @@ async function loadFileInner(file) {
       const camFit = async () => {
         try {
           const found = await extractPreview(file);
+          if (stale()) return;
           if (!found || !found.blob) {
             camFail('Unavailable for this file \u2014 no embedded camera JPEG was found inside it to learn the colour from.');
           } else {
             toast('Matching camera colour\u2026');
             await new Promise(r => setTimeout(r, 0));
+            if (stale()) return;
             const fit = await fitCameraColour(cv, found.blob);
             if (stale()) return;
             if (fit) {
@@ -1138,6 +1178,7 @@ async function loadFileInner(file) {
             }
           }
         } catch (e) {
+          if (stale()) return;
           console.warn('Camera-colour fit skipped:', e);
           camFail('Unavailable for this file \u2014 the camera\u2019s JPEG could not be read (' + e.message + ').');
         }
@@ -1157,6 +1198,7 @@ async function loadFileInner(file) {
     } else {
       let found = null, prevErr = null;
       try { found = await extractPreview(file); } catch (e) { prevErr = e && e.message ? e.message : String(e); }
+      if (stale()) return;
       if (!found) {
         /* Both routes failed, which is worth separating from either failing
            alone: the sensor decoder is fussy about which bodies it knows, but
@@ -1192,7 +1234,8 @@ async function loadFileInner(file) {
           reconstructChroma(cvc, frac => {
             toast('Rebuilding preview colour\u2026 ' + Math.round(frac * 100) + '%');
           });
-          src = await new Promise(r => cvc.toBlob(r, 'image/png'));
+          if (stale()) return;
+          src = await canvasToBlobSafe(cvc, 'RAW preview');
           if (stale()) return;
           /* Build 234: this used to set the orientation to "upright as drawn", on the belief that drawing the bitmap had
              already turned it. It had not: a RAW's embedded preview is a bare JPEG with no orientation of its own (the
@@ -1219,7 +1262,8 @@ async function loadFileInner(file) {
       rawProgStart(1, demosaicPrefName());
       await new Promise(r => setTimeout(r, 30));   // let the toast paint first
       try {
-        const res = await rawEngine.demosaic(demosaicPref(), file);
+        if (stale()) return;
+        const res = await decodeThisRaw();
         if (stale()) {
           console.warn(ext + ' AMaZE: load went stale after demosaic() resolved \u2014 a newer load started while this one was decoding, so this result was discarded.');
           return;
@@ -1250,6 +1294,7 @@ async function loadFileInner(file) {
         setTimeout(() => { if (!stale()) buildFull(); }, 60);
         return;
       } catch (e) {
+        if (stale()) return;
         // Falls through to the embedded-preview path below, same as CR2's
         // sensor decode failing does \u2014 a failed quality decode should not
         // refuse the file outright when a perfectly usable preview exists.
@@ -1266,6 +1311,7 @@ async function loadFileInner(file) {
       if (preferPreview) toast('Reading ' + ext + ' preview\u2026');
       let found = null;
       try { found = await extractPreview(file); } catch (e) { found = null; }
+      if (stale()) return;
       if (!found) {
         rawProgEnd(); alert(ext + " opened, but no usable preview image was found inside it.\n\nSome bodies only embed a small thumbnail, and a few formats store it in a way this can't reach. Export a JPEG from Lightroom instead.");
         return;
@@ -1360,7 +1406,9 @@ async function loadFileInner(file) {
     contrastPivot = medianLuminance(rawPixels);
 
     exifSegment = null;
-    extractExifFromFile(file).then(seg => { exifSegment = seg; });
+    // The EXIF reader only understands JPEG APP1 segments. Don't read a second
+    // whole RAF/CR2 into memory just to reject its first two bytes.
+    if (isSourceJpeg) extractExifFromFile(file).then(seg => { if (!stale()) exifSegment = seg; });
 
     $('emptyStateGroup').style.display = 'none';
     $('main').classList.add('on');
@@ -1388,41 +1436,45 @@ async function loadFileInner(file) {
       render();
       rawProgEnd();
       // a look opened from a shared link lands on the first photo (src/share.js); a session restore applies it itself
-      if (typeof applyPendingLook === 'function' && !sessionRestoring) setTimeout(applyPendingLook, 0);
+      if (typeof applyPendingLook === 'function' && !sessionRestoring) setTimeout(() => { if (!stale()) applyPendingLook(); }, 0);
     } catch (err) {
       rawProgEnd();
       showLoadError(err);
     }
   }
 
-  img.onload = async () => {
-    // was only revoked in onerror, so every successfully loaded image leaked
-    // its blob URL for the lifetime of the tab
-    URL.revokeObjectURL(img.src);
-    /* Save under a name matching what the blob actually IS, not what it came
-       from. For a RAW load, src is the extracted JPEG — storing it as
-       "IMG_1234.CR2" meant the restore saw a .CR2 extension and tried to
-       extract a preview from a file that was already a plain JPEG, which
-       failed with "no usable preview image was found inside it". */
-    const savedName = (src === file) ? file.name
-      : file.name.replace(/\.[^.]+$/, '') + '_preview.jpg';
-    await finishLoad(img, img.width, img.height, exifOrient, src, savedName);
-  };
-  // Browsers can only decode what they natively support — JPEG, PNG, WEBP and
-  // (mostly) AVIF. They CANNOT decode TIFF or camera RAW, so a 16-bit TIFF
-  // exported from Lightroom will fail here. Without this handler that failure
-  // was completely silent: tapping a TIFF simply did nothing, with no clue why.
-  img.onerror = () => {
-    URL.revokeObjectURL(img.src);
-    const ext = (file.name.split('.').pop() || '').toUpperCase();
-    const known = ['TIF','TIFF','HEIC','HEIF'];
-    if (known.includes(ext)) {
-      rawProgEnd(); alert(ext + " files can't be opened directly — web browsers have no decoder for them.\n\nExport as JPEG or PNG instead (16-bit TIFF is still available for EXPORTING from this tool, just not for loading).");
-    } else {
-      rawProgEnd(); alert("Couldn't read that file — it may be corrupt or in a format this browser can't decode. Try JPEG or PNG.");
-    }
-  };
-  img.src = URL.createObjectURL(src);
+  if (stale()) return;
+  sourceBytes = null;
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(src);
+    const settle = result => {
+      signal.removeEventListener('abort', cancel);
+      img.onload = img.onerror = null;
+      URL.revokeObjectURL(url);
+      resolve(result);
+    };
+    const cancel = () => { settle(false); img.removeAttribute('src'); };
+    signal.addEventListener('abort', cancel, { once: true });
+    if (stale()) { cancel(); return; }
+    img.onload = async () => {
+      const savedName = src === file ? file.name : file.name.replace(/\.[^.]+$/, '') + '_preview.jpg';
+      try {
+        if (!stale()) await finishLoad(img, img.width, img.height, exifOrient, src, savedName);
+      } catch (e) {
+        if (!stale()) showLoadError(e);
+      } finally { settle(!stale()); }
+    };
+    img.onerror = () => {
+      if (!stale()) {
+        rawProgEnd();
+        const ext = (file.name.split('.').pop() || '').toUpperCase();
+        if (['TIF','TIFF','HEIC','HEIF'].includes(ext)) alert(ext + " files can't be opened directly. Try a JPEG or PNG.");
+        else alert("Couldn't read that file — it may be corrupt or in a format this browser can't decode. Try JPEG or PNG.");
+      }
+      settle(false);
+    };
+    img.src = url;
+  });
 }
 
 /* The picker firing with nothing attached is not always a cancel. On Android
