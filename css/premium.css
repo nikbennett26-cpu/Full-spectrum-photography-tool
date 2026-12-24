@@ -461,3 +461,49 @@ html:is(#ctl#ctl#ctl,*) body details.showRanges .rangeToggle,html:is(#ctl#ctl#ct
 /* ==== PART 4: IMAGING — begin ==== */
 
 /* ==== PART 4 — end ==== */
+
+/* ==== PART 5: BUILD 419 TIDY (a full look-through on phone and desktop) — begin ==== */
+
+/* A slider's unit is loose text after its value. With space-between the value was pushed to the middle of the row and
+   only the unit sat on the right (phone: Exposure, Hue, Saturation, Vibrance, Keep saturation). Value and unit now
+   stay together on the right, as every other slider reads. */
+@media (max-width:999px){
+  html.dockOn body.has-image .sl label{justify-content:flex-start !important;gap:4px}
+  html.dockOn body.has-image .sl label b[id^="v_"]{margin-left:auto !important}
+  html.dockOn body.has-image .sl label input.vedit{margin-left:auto !important}
+}
+
+/* Phone: every reset button ends on the same right edge (Light and Detail did, the other three stopped 22px short because the edited dot sat after them),
+   the Export heading is a heading like the rest, and fold arrows sit level with their title. */
+@media (max-width:999px){
+  /* the "edited" dot reads next to the title, instead of holding a gap open after the reset button */
+  html:is(#pm#pm#pm#pm#pm,*) body.has-image #reorderZone details[data-step]>summary>:is(.hdrActs,#btnAuto,.stepArrow){order:2}
+  html:is(#pm#pm#pm#pm#pm,*) body.has-image #reorderZone details[data-step]>summary>.stepDot{order:1;margin-left:0 !important}
+  html:is(#pm#pm#pm#pm#pm,*) body.has-image #exportSection>summary.secHead{font-size:20px !important;font-weight:650 !important;letter-spacing:-.01em !important}
+  html:is(#pm#pm#pm#pm#pm,*) body.has-image details.dGrp>summary{align-items:center !important}
+  html:is(#pm#pm#pm#pm#pm,*) body.has-image .fpPick{margin-left:0 !important;padding-left:0 !important}
+}
+
+/* Boxes left over from the old square style: same corners, fill and hairline as the buttons and fields around them. */
+html:is(#pm#pm#pm#pm#pm,*) body.has-image :is(#btnSocialPreset,.shareRow>.btnGhost){border:0 !important;border-radius:var(--ds-r,10px) !important;background:rgba(255,255,255,.024) !important;box-shadow:inset 0 0 0 1px var(--pm-hair2,#2c2d33) !important}
+html:is(#pm#pm#pm#pm#pm,*) body.has-image :is(#btnSocialPreset,.shareRow>.btnGhost):hover{background:rgba(255,255,255,.06) !important}
+html:is(#pm#pm#pm#pm#pm,*) body.has-image :is(#btnSocialPreset,.shareRow>.btnGhost):focus-visible{outline:2px solid var(--pm-focus) !important;outline-offset:2px !important}
+html:is(#pm#pm#pm#pm#pm,*) body.has-image .fpSearch{border-radius:var(--ds-r,10px) !important;border-color:#2c2d33 !important;background:rgba(255,255,255,.024) !important}
+
+/* The tone regions sat in a black box inside the Tone curve card: a card in a card. */
+html:is(#pm#pm#pm#pm#pm,*) body.has-image #curveRegions .crCard{background:transparent !important;border:0 !important;box-shadow:none !important;padding-left:0 !important;padding-right:0 !important}
+
+/* A choice is neutral, red means an edit is active: the hue mode and curve channel now show it like every other set. */
+html:is(#pm#pm#pm#pm#pm,*) body.has-image :is(.hueSpaceBtn.on,#curveDetails .on[data-ch],#curveDetails button.on){background:var(--ds-sel,#2c2d33) !important;border-color:#4a4b53 !important;color:var(--ds-t1) !important}
+
+/* Radio circles level with the first line of their label. */
+html:is(#pm#pm#pm#pm#pm,*) body.has-image label>input[type=radio]{vertical-align:middle;position:relative;top:-1px}
+
+/* The decoder line under the histogram is information, not something switched on, so it is not red. */
+#decoderBadge.amaze{color:var(--ds-t2)}
+/* Desktop: Auto tone sits beside White Balance the way Auto sits beside Light. */
+@media (min-width:1000px){html:is(#pm#pm#pm#pm#pm,*) body.has-image #reorderZone details[data-step="wb"]>summary{justify-content:flex-start !important}}
+/* Home: the three tool rows are evenly spaced. */
+@media (min-width:1000px){#emptyStateGroup.lab #plGo.ltPrompt2{margin-top:-2px !important}}
+
+/* ==== PART 5 — end ==== */
