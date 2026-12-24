@@ -865,15 +865,26 @@ const CONSENT_KEY = 'irlab.consent';
 function gaConfigured() {
   return /^G-[A-Z0-9]{6,}$/i.test(GA_MEASUREMENT_ID) && !/^G-X+$/i.test(GA_MEASUREMENT_ID);
 }
+/* Build 420: 'yes' or 'no', nothing else. An older '1' (or 'cookieAck') only meant that a notice with a single OK button
+   had been tapped, so those visitors are asked once more, this time with a choice. filters.html uses the same key. */
 function readConsent() {
-  // 'cookieAck' was filters.html's original key; honour it so anyone who
-  // dismissed the notice there isn't asked again here
-  try { return localStorage.getItem(CONSENT_KEY) || localStorage.getItem('cookieAck'); } catch (e) { return null; }
+  try { const v = localStorage.getItem(CONSENT_KEY); return v === 'yes' || v === 'no' ? v : null; } catch (e) { return null; }
 }
 function writeConsent(v) { try { localStorage.setItem(CONSENT_KEY, v); } catch (e) {} }
+// a "no" after an earlier "yes": stop the tag on this page and take its cookies away
+function stopGA() {
+  window['ga-disable-' + GA_MEASUREMENT_ID] = true;
+  try {
+    const host = location.hostname.split('.'), doms = [''];
+    for (let i = 0; i < host.length - 1; i++) doms.push('; domain=.' + host.slice(i).join('.'));
+    document.cookie.split(';').map(c => c.split('=')[0].trim()).filter(n => /^_ga/.test(n))
+      .forEach(n => doms.forEach(d => { document.cookie = n + '=; Max-Age=0; path=/' + d; }));
+  } catch (e) {}
+}
 
 let gaLoaded = false;
 function loadGA() {
+  window['ga-disable-' + GA_MEASUREMENT_ID] = false;
   if (gaLoaded || !gaConfigured()) return;
   gaLoaded = true;
   window.dataLayer = window.dataLayer || [];
@@ -887,9 +898,8 @@ function loadGA() {
   document.head.appendChild(sc);
 }
 
-/* Notice, not a consent gate: analytics runs and the bar simply tells people
-   so, with one button to dismiss it. Dismissal is remembered so it appears
-   once rather than on every visit.
+/* A choice, and nothing loads before it is made (build 420): Google Analytics is fetched only after OK. "No thanks" is
+   remembered the same way, and the Cookie notice link at the bottom of the app opens the bar again to change it.
 
    NOTE the comment style throughout this file deliberately never spells out
    the script closing tag. HTML terminates a script element at the first
@@ -1063,17 +1073,18 @@ async function updApply() {
 })();
 
 (function () {
-  const bar = $('consentBar'), ok = $('consentYes');
+  const bar = $('consentBar'), ok = $('consentYes'), no = $('consentNo');
   // guard: a missing element must never throw at top level, or every
   // statement after this point in the script stops running
-  if (!bar || !ok) return;
+  if (!bar || !ok || !no) return;
 
   if (gaConfigured()) {
-    loadGA();
-    if (readConsent() !== '1') bar.classList.add('on');
+    const c = readConsent();
+    if (c === 'yes') loadGA(); else if (!c) bar.classList.add('on');
   }
 
-  ok.onclick = () => { writeConsent('1'); bar.classList.remove('on'); };
+  ok.onclick = () => { writeConsent('yes'); bar.classList.remove('on'); loadGA(); };
+  no.onclick = () => { writeConsent('no'); bar.classList.remove('on'); stopGA(); };
 
   const reopen = $('consentReopen');
   if (reopen) reopen.onclick = e => {

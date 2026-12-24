@@ -1218,5 +1218,7 @@ irlabTr.add('ja', {
 "Apply one of your saved looks": "保存済みルックを適用",
 "Check this device": "この端末を確認",
 "Exporting…": "書き出し中…",
-"Rendering original…": "元サイズを処理中…"
+"Rendering original…": "元サイズを処理中…",
+"Can irlab use Google Analytics cookies to count visits?": "訪問数の集計に Google アナリティクスの Cookie を使用してもよいですか？",
+"No thanks": "いいえ"
 });

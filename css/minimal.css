@@ -485,3 +485,5 @@ body.has-image #holdHint,body.has-image #cmpBar .cmpBarLabels span{font-size:11p
   body.fltPage #fShell#fShell .grpHead .gcount{border-radius:999px!important;padding:3px 10px!important}
   body.fltPage #fTabs#fTabs{background:rgba(10,10,12,.94)!important;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-top:1px solid #23242a!important}
 }
+/* Build 420: both answers on the cookie bar carry the same weight (the editor's copy of this is in css/premium.css) */
+body.fltPage #cookieBanner#cookieBanner button{min-height:36px!important;padding:0 14px!important;border-radius:8px!important;border:0!important;background:#2c2d33!important;color:#f3f0ea!important;font-weight:600!important;font-size:12.5px!important;white-space:nowrap;flex:none}

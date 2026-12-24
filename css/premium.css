@@ -507,3 +507,8 @@ html:is(#pm#pm#pm#pm#pm,*) body.has-image label>input[type=radio]{vertical-align
 @media (min-width:1000px){#emptyStateGroup.lab #plGo.ltPrompt2{margin-top:-2px !important}}
 
 /* ==== PART 5 — end ==== */
+
+/* Build 420: the cookie bar asks, so both answers look the same weight. */
+html body #consentBar#consentBar .cbtns{flex:none}
+html body #consentBar#consentBar button{min-height:36px !important;padding:0 14px !important;border-radius:8px !important;border:0 !important;background:#2c2d33 !important;color:#f3f0ea !important;font-weight:600 !important;font-size:12.5px !important;white-space:nowrap;flex:none}
+html body #consentBar#consentBar button:hover{background:#3a3b43 !important}

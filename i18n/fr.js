@@ -1218,5 +1218,7 @@ irlabTr.add('fr', {
 "Apply one of your saved looks": "Appliquer un de vos looks enregistrés",
 "Check this device": "Vérifier cet appareil",
 "Exporting…": "Exportation…",
-"Rendering original…": "Rendu de l’original…"
+"Rendering original…": "Rendu de l’original…",
+"Can irlab use Google Analytics cookies to count visits?": "irlab peut-il utiliser des cookies Google Analytics pour compter les visites ?",
+"No thanks": "Non merci"
 });

@@ -1218,5 +1218,7 @@ irlabTr.add('zh', {
 "Apply one of your saved looks": "应用已保存的风格",
 "Check this device": "检查此设备",
 "Exporting…": "正在导出…",
-"Rendering original…": "正在渲染原图…"
+"Rendering original…": "正在渲染原图…",
+"Can irlab use Google Analytics cookies to count visits?": "irlab 可以使用 Google Analytics Cookie 统计访问量吗？",
+"No thanks": "不用了"
 });

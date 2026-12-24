@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="irlab-build" content="419">
+<meta name="irlab-build" content="420">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Filter Database — UV/IR Filter Stacking Calculator</title>
 <meta name="description" content="Free transmission curve visualiser and stacking calculator for UV, IR and colour glass filters. 500+ filters — Schott, B+W, Hoya, Wratten, Kodak — fitted to real manufacturer and spectrometer data, with auto-generated stacking guidance.">
@@ -10,7 +10,7 @@
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="https://irlab.uk/filters.html">
 <meta name="theme-color" content="#0b0c0e">
-<script src="i18n/tr.js?b=419"></script>
+<script src="i18n/tr.js?b=420"></script>
 <link rel="icon" href="/favicon.ico?v=3" sizes="any">
 <link rel="icon" href="/favicon.svg?v=3" type="image/svg+xml">
 <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png?v=3">
@@ -29,14 +29,18 @@
   }
 </script>
 
-<!-- Google Analytics (GA4) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-CSQ28MD35N"></script>
+<!-- Google Analytics (GA4): loaded only after OK, here or in the editor (same saved choice, see src/view.js) -->
 <script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-  // matched to index.html: IP anonymised, no ad signals, no ad personalisation
-  gtag('config', 'G-CSQ28MD35N', { anonymize_ip: true, allow_google_signals: false, allow_ad_personalization_signals: false });
+  function loadGA(){
+    if(window.gtag) return;
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function(){dataLayer.push(arguments);};
+    gtag('js', new Date());
+    // matched to index.html: IP anonymised, no ad signals, no ad personalisation
+    gtag('config', 'G-CSQ28MD35N', { anonymize_ip: true, allow_google_signals: false, allow_ad_personalization_signals: false });
+    var s=document.createElement('script'); s.async=true; s.src='https://www.googletagmanager.com/gtag/js?id=G-CSQ28MD35N'; document.head.appendChild(s);
+  }
+  try{ if(localStorage.getItem('irlab.consent')==='yes') loadGA(); }catch(e){}
 </script>
 
 <script type="application/ld+json">
@@ -81,38 +85,41 @@
 <meta name="twitter:image" content="https://irlab.uk/preview-filters.jpg">
 
 <link rel="preload" href="fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/fonts.css?b=419">
-<link rel="stylesheet" href="css/filters.css?b=419">
-<link rel="stylesheet" href="css/minimal.css?b=419">
-<link rel="stylesheet" href="css/design.css?b=419">
+<link rel="stylesheet" href="css/fonts.css?b=420">
+<link rel="stylesheet" href="css/filters.css?b=420">
+<link rel="stylesheet" href="css/minimal.css?b=420">
+<link rel="stylesheet" href="css/design.css?b=420">
 </head>
 <body class="fltPage">
 <div id="cookieBanner" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:9999;
   background:var(--surface);border-top:1px solid var(--line2);padding:10px 16px;
   align-items:center;justify-content:center;gap:14px;
   font-family:var(--font-body);font-size:12.5px;color:var(--paper-dim);box-shadow:0 -4px 16px rgba(0,0,0,.4)">
-  <span>This site uses Google Analytics — anonymous visit counts only, no account, no data sold.</span>
-  <button id="cookieAck" style="background:var(--safelight);border-color:var(--safelight);color:#fff;flex-shrink:0">OK, got it</button>
+  <span>Can irlab use Google Analytics cookies to count visits?</span>
+  <button id="cookieNo" type="button">No thanks</button>
+  <button id="cookieAck" type="button">OK</button>
 </div>
 <script>
 /* Text drawn into canvases is not in the page, so i18n/tr.js cannot reach it: these calls translate it directly. */
 const trT = s => (window.irlabTr && irlabTr.lookup(s)) || s;
 
 (function(){
-  /* Same key as index.html. localStorage is scoped per ORIGIN, not per page,
-     so once both pages agree on the key a visitor is asked once for the whole
-     site rather than once per page. 'cookieAck' was this page's original key
-     and is still honoured, so anyone who already dismissed it here isn't
-     asked again. */
-  var KEY='irlab.consent', OLD='cookieAck', seen=null;
-  try{ seen = localStorage.getItem(KEY) || localStorage.getItem(OLD); }catch(e){}
-  if(seen!=='1'){
-    var b=document.getElementById('cookieBanner'); if(!b)return; b.style.display='flex';
-    document.getElementById('cookieAck').addEventListener('click',function(){
-      b.style.display='none';
-      try{ localStorage.setItem(KEY,'1'); }catch(e){}
-    });
+  /* Same key as index.html (localStorage is per origin), so a visitor is asked once for the whole site. */
+  var KEY='irlab.consent', seen=null;
+  try{ seen = localStorage.getItem(KEY); }catch(e){}
+  if(seen==='yes'||seen==='no') return;
+  var b=document.getElementById('cookieBanner'); if(!b)return; b.style.display='flex';
+  function done(v){ b.style.display='none'; try{ localStorage.setItem(KEY,v); }catch(e){} if(v==='yes') loadGA(); else clearGA(); }
+  function clearGA(){   // cookies left from before there was a choice
+    try{
+      var h=location.hostname.split('.'), d=[''], i;
+      for(i=0;i<h.length-1;i++) d.push('; domain=.'+h.slice(i).join('.'));
+      document.cookie.split(';').map(function(c){return c.split('=')[0].trim();}).filter(function(n){return /^_ga/.test(n);})
+        .forEach(function(n){ d.forEach(function(x){ document.cookie=n+'=; Max-Age=0; path=/'+x; }); });
+    }catch(e){}
   }
+  document.getElementById('cookieAck').addEventListener('click',function(){ done('yes'); });
+  document.getElementById('cookieNo').addEventListener('click',function(){ done('no'); });
 })();
 </script>
 
@@ -688,6 +695,6 @@ const trT = s => (window.irlabTr && irlabTr.lookup(s)) || s;
 
 
 <!-- The filter page's code: filters.js, BUILT from src-filters/*.js by tools/build.py. -->
-<script src="filters.js?b=419"></script>
+<script src="filters.js?b=420"></script>
 </body>
 </html>
